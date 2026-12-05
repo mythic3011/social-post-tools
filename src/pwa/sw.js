@@ -32,22 +32,24 @@ async function networkFirst(request) {
   }
 }
 
+// Share and capture-handoff navigations carry private query data. Serve the
+// cached shell instead of forwarding that query to the origin.
+const PRIVATE_NAV = [
+  ['./share-target.html', '/share-target.html'],
+  ['./capture-handoff.html', '/capture-handoff.html'],
+];
+
+function cachedShell(path) {
+  return caches.match(path).then((cached) => cached || fetch(path));
+}
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
 
-  // The Android share payload arrives in the query string. Serve the cached
-  // shell instead of forwarding that query back to the origin when possible.
-  if (event.request.mode === 'navigate' && url.pathname.endsWith('/share-target.html')) {
-    event.respondWith(caches.match('./share-target.html').then((cached) => cached || fetch('./share-target.html')));
-    return;
-  }
-
-  // The AI browser bridge carries only a post URL + capture mode. Once this
-  // origin is controlled by the service worker, keep those query parameters
-  // local by serving the cached shell instead of forwarding them to hosting.
-  if (event.request.mode === 'navigate' && url.pathname.endsWith('/capture-handoff.html')) {
-    event.respondWith(caches.match('./capture-handoff.html').then((cached) => cached || fetch('./capture-handoff.html')));
+  const privateNav = PRIVATE_NAV.find(([, suffix]) => event.request.mode === 'navigate' && url.pathname.endsWith(suffix));
+  if (privateNav) {
+    event.respondWith(cachedShell(privateNav[0]));
     return;
   }
 

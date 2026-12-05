@@ -104,8 +104,8 @@ checks = {
   'history-query-cleared': 'history.replaceState' in app_all,
 
   # --- service worker precache / strategy (structural) ---
-  'service-worker-share-cache': "share-target.html" in sw and "caches.match('./share-target.html')" in sw,
-  'service-worker-capture-bridge-cache': "capture-handoff.html" in sw and "caches.match('./capture-handoff.html')" in sw,
+  'service-worker-share-cache': "cachedShell" in sw and "'./share-target.html'" in sw and "caches.match(path)" in sw,
+  'service-worker-capture-bridge-cache': "cachedShell" in sw and "'./capture-handoff.html'" in sw and "fetch(path)" in sw,
   'service-worker-settings-cache': "./settings.html" in sw,
   'service-worker-install-guide-cache': "./install.html" in sw,
   'service-worker-components-cache': "./js/components.js" in sw,
