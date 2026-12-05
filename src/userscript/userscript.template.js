@@ -173,11 +173,17 @@
     settings: { label: 'Settings', defaultEnabled: true },
   });
 
+  // Pre-schema-10 installs had no menuStyle. Migration compares a saved order
+  // against this list, so a later default-order change needs its own migration.
+  const DEFAULT_ACTION_ORDER = Object.freeze(['capture', 'archive', 'copyClean', 'copyAlternate', 'telegram', 'systemShare', 'openAlternate', 'settings']);
+  const DEFAULT_SHARE_TEMPLATE = '{author}\n\n{text}';
+  const SETTINGS_SCHEMA_VERSION = 10;
+
   const DEFAULT_SETTINGS = Object.freeze({
-    schemaVersion: 10,
+    schemaVersion: SETTINGS_SCHEMA_VERSION,
     actions: {
       enabled: Object.fromEntries(Object.entries(ACTION_DEFS).map(([id, def]) => [id, def.defaultEnabled])),
-      order: ['capture', 'archive', 'copyClean', 'copyAlternate', 'telegram', 'systemShare', 'openAlternate', 'settings'],
+      order: DEFAULT_ACTION_ORDER.slice(),
     },
     links: {
       x: { builderId: 'fixupx' },
@@ -201,14 +207,14 @@
       includeAuthor: true,
       includeText: true,
       maxText: 700,
-      template: '{author}\n\n{text}',
+      template: DEFAULT_SHARE_TEMPLATE,
     },
     systemShare: {
       linkSource: 'selected',
       includeAuthor: true,
       includeText: true,
       maxText: 700,
-      template: '{author}\n\n{text}',
+      template: DEFAULT_SHARE_TEMPLATE,
     },
     security: {
       sanitizeNativeCopy: true,
@@ -575,28 +581,35 @@
     return settings;
   }
 
-  function sanitizeSettings(raw) {
-    const sourceSchemaVersion = Number(raw?.schemaVersion || 0);
-    const settings = mergeDefaults(DEFAULT_SETTINGS, raw);
-    settings.schemaVersion = 10;
-
-    if (sourceSchemaVersion > 0 && sourceSchemaVersion < 4) settings.actions.enabled.systemShare = true;
-
+  // Settings initialization is an ordered migration: each stage owns one
+  // section and receives the raw value only when a schema upgrade needs it.
+  function normalizeSecuritySettings(settings, raw, sourceSchemaVersion) {
     settings.security.sanitizeNativeCopy = settings.security.sanitizeNativeCopy !== false;
-    settings.security.allowInsecureCustomUrls = Boolean(settings.security.allowInsecureCustomUrls);
-    settings.capture.includeMedia = settings.capture.includeMedia !== false;
-    settings.capture.includeMetrics = settings.capture.includeMetrics !== false;
-    settings.capture.richHtmlImages = Boolean(settings.capture.richHtmlImages);
-    settings.capture.cacheEnabled = settings.capture.cacheEnabled !== false;
+    settings.security.allowInsecureCustomUrls = CORE.insecureHttpEnabled(settings.security.allowInsecureCustomUrls);
+
+    // Preserve existing v3.2 HTTP custom builders during migration, but new
+    // installs require HTTPS (loopback HTTP is always allowed).
+    const rawCustom = Array.isArray(raw?.builders?.custom) ? raw.builders.custom : [];
+    const legacyHttp = rawCustom.some((item) => /^http:\/\//i.test(item?.baseUrl || item?.template || ''));
+    if (sourceSchemaVersion > 0 && sourceSchemaVersion < 5 && legacyHttp) {
+      settings.security.allowInsecureCustomUrls = true;
+    }
+  }
+
+  function normalizeUiSettings(settings, raw, sourceSchemaVersion) {
     settings.ui.statusFeedback = settings.ui.statusFeedback !== false;
     settings.ui.menuStyle = settings.ui.menuStyle === 'custom' ? 'custom' : 'simple';
-    if (sourceSchemaVersion > 0 && sourceSchemaVersion < 10 && !raw?.ui?.menuStyle) {
-      const oldOrder = ['capture', 'archive', 'copyClean', 'copyAlternate', 'telegram', 'systemShare', 'openAlternate', 'settings'];
-      const rawOrder = Array.isArray(raw?.actions?.order) ? raw.actions.order : oldOrder;
-      const reordered = rawOrder.join('|') !== oldOrder.join('|');
-      const hidden = Object.values(raw?.actions?.enabled || {}).some((value) => value === false);
-      settings.ui.menuStyle = reordered || hidden ? 'custom' : 'simple';
-    }
+    // Pre-schema-10 settings had no explicit menuStyle; infer it from whether
+    // the user had reordered or hidden actions.
+    if (!(sourceSchemaVersion > 0 && sourceSchemaVersion < 10) || raw?.ui?.menuStyle) return;
+    const rawOrder = Array.isArray(raw?.actions?.order) ? raw.actions.order : DEFAULT_ACTION_ORDER;
+    const reordered = rawOrder.join('|') !== DEFAULT_ACTION_ORDER.join('|');
+    const hidden = Object.values(raw?.actions?.enabled || {}).some((value) => value === false);
+    settings.ui.menuStyle = reordered || hidden ? 'custom' : 'simple';
+  }
+
+  function normalizeActionSettings(settings, sourceSchemaVersion) {
+    if (sourceSchemaVersion > 0 && sourceSchemaVersion < 4) settings.actions.enabled.systemShare = true;
 
     const validActionIds = new Set(Object.keys(ACTION_DEFS));
     settings.actions.order = uniqueValues((settings.actions.order || []).filter((id) => validActionIds.has(id)));
@@ -604,23 +617,27 @@
       if (!settings.actions.order.includes(id)) settings.actions.order.push(id);
       settings.actions.enabled[id] = Boolean(settings.actions.enabled[id]);
     }
+  }
 
+  function normalizeCaptureSettings(settings) {
+    settings.capture.includeMedia = settings.capture.includeMedia !== false;
+    settings.capture.includeMetrics = settings.capture.includeMetrics !== false;
+    settings.capture.richHtmlImages = Boolean(settings.capture.richHtmlImages);
+    settings.capture.cacheEnabled = settings.capture.cacheEnabled !== false;
     settings.capture.maxVisibleReplies = clampInt(settings.capture.maxVisibleReplies, 0, 50, 12);
     settings.capture.cacheTtlMinutes = clampInt(settings.capture.cacheTtlMinutes, 1, 120, 20);
     settings.capture.freshMinutes = clampInt(settings.capture.freshMinutes, 1, settings.capture.cacheTtlMinutes, Math.min(5, settings.capture.cacheTtlMinutes));
-    settings.telegram.maxText = clampInt(settings.telegram.maxText, 0, 4000, 700);
-    settings.systemShare.maxText = clampInt(settings.systemShare.maxText, 0, 4000, 700);
-    settings.telegram.template = boundedString(settings.telegram.template || '{author}\n\n{text}', 8000);
-    settings.systemShare.template = boundedString(settings.systemShare.template || '{author}\n\n{text}', 8000);
     if (!['smart', 'post', 'discussion'].includes(settings.capture.defaultMode)) settings.capture.defaultMode = 'smart';
+  }
 
-    // Preserve existing v3.2 HTTP custom builders during migration, but new
-    // installs require HTTPS (loopback HTTP is always allowed).
-    const rawCustom = Array.isArray(raw?.builders?.custom) ? raw.builders.custom : [];
-    if (sourceSchemaVersion > 0 && sourceSchemaVersion < 5 && rawCustom.some((item) => /^http:\/\//i.test(item?.baseUrl || item?.template || ''))) {
-      settings.security.allowInsecureCustomUrls = true;
+  function normalizeSharingSettings(settings) {
+    for (const key of ['telegram', 'systemShare']) {
+      settings[key].maxText = clampInt(settings[key].maxText, 0, 4000, 700);
+      settings[key].template = boundedString(settings[key].template || DEFAULT_SHARE_TEMPLATE, 8000);
     }
+  }
 
+  function normalizeCustomBuilderSettings(settings) {
     const usedIds = new Set(BUILTIN_BUILDERS.map((builder) => builder.id));
     const custom = [];
     for (const item of (settings.builders.custom || []).slice(0, APP.maxCustomBuilders)) {
@@ -636,7 +653,19 @@
       const exists = [...BUILTIN_BUILDERS, ...custom].some((builder) => builder.id === selected && builder.platforms.includes(platform));
       if (!exists) settings.links[platform].builderId = DEFAULT_SETTINGS.links[platform].builderId;
     }
+  }
 
+  function sanitizeSettings(raw) {
+    const sourceSchemaVersion = Number(raw?.schemaVersion || 0);
+    const settings = mergeDefaults(DEFAULT_SETTINGS, raw);
+    settings.schemaVersion = SETTINGS_SCHEMA_VERSION;
+
+    normalizeSecuritySettings(settings, raw, sourceSchemaVersion);
+    normalizeUiSettings(settings, raw, sourceSchemaVersion);
+    normalizeActionSettings(settings, sourceSchemaVersion);
+    normalizeCaptureSettings(settings);
+    normalizeSharingSettings(settings);
+    normalizeCustomBuilderSettings(settings);
     return settings;
   }
 
@@ -1062,28 +1091,8 @@
     return Boolean(url?.username || url?.password);
   }
 
-  function isLoopbackHost(hostname) {
-    const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
-    return host === 'localhost'
-      || host.endsWith('.localhost')
-      || host === '::1'
-      || /^127(?:\.\d{1,3}){3}$/.test(host);
-  }
-
-  function customUrlAllowed(url, allowInsecureHttp = false) {
-    if (!url || hasUrlCredentials(url)) return false;
-    if (url.protocol === 'https:') return true;
-    if (url.protocol !== 'http:') return false;
-    return isLoopbackHost(url.hostname) || Boolean(allowInsecureHttp);
-  }
-
   function boundedString(value, max) {
     return String(value ?? '').slice(0, max);
-  }
-
-  function templateProbeUrl(template) {
-    const probe = String(template || '').replace(/\{([a-zA-Z][a-zA-Z0-9]*)\}/g, 'x');
-    return parseUrl(probe, 'https://example.invalid/');
   }
 
   function normalizeCustomBuilder(raw, { allowInsecureHttp = false } = {}) {
@@ -1917,23 +1926,14 @@
     };
   }
 
-  function telegramTargetUrl(context) {
-    const mode = state.settings.telegram.linkSource;
-    if (mode === 'clean') return context.url;
-    if (mode && mode !== 'selected') {
-      const builder = builderById(mode);
-      if (builder?.platforms.includes(context.site.id)) return buildUrl(builder, context.site, context.url) || context.url;
-    }
-    return transformedUrl(context.site, context.url) || context.url;
-  }
-
-  function telegramText(capture, targetUrl) {
+  function telegramShareText(capture, targetUrl, config) {
     const vars = templateVarsForCapture(capture, targetUrl);
-    let template = state.settings.telegram.template || '{author}\n\n{text}';
-    let text = applyTemplate(template, vars);
-    if (!state.settings.telegram.includeAuthor) text = text.replace(vars.author, '').trim();
-    if (!state.settings.telegram.includeText) text = text.replace(vars.text, '').trim();
-    const max = state.settings.telegram.maxText;
+    let text = applyTemplate(config.template || DEFAULT_SHARE_TEMPLATE, vars);
+    // Unlike configuredShareText, a falsy flag still strips, and an empty
+    // author or body still trims leftover template whitespace.
+    if (!config.includeAuthor) text = text.replace(vars.author, '').trim();
+    if (!config.includeText) text = text.replace(vars.text, '').trim();
+    const max = config.maxText;
     if (max > 0 && text.length > max) text = `${text.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
     return text;
   }
@@ -1941,10 +1941,11 @@
   function openTelegramShare(context) {
     const capture = buildSocialCapture(context, 'post');
     if (!capture) return false;
-    const target = telegramTargetUrl(context);
+    const config = state.settings.telegram;
+    const target = configuredTargetUrl(context, config);
     const share = new URL('https://t.me/share/url');
     share.searchParams.set('url', target);
-    const text = telegramText(capture, target);
+    const text = telegramShareText(capture, target, config);
     if (text) share.searchParams.set('text', text);
     window.open(share.href, '_blank', 'noopener,noreferrer');
     return true;
@@ -1964,7 +1965,7 @@
 
   function configuredShareText(capture, targetUrl, config) {
     const vars = templateVarsForCapture(capture, targetUrl);
-    let text = applyTemplate(config?.template || '{author}\n\n{text}', vars);
+    let text = applyTemplate(config?.template || DEFAULT_SHARE_TEMPLATE, vars);
     if (config?.includeAuthor === false && vars.author) text = text.replace(vars.author, '').trim();
     if (config?.includeText === false && vars.text) text = text.replace(vars.text, '').trim();
     const max = clampInt(config?.maxText, 0, 4000, 700);
@@ -3847,10 +3848,14 @@
     startInjectionWatch();
   }
 
-  function start() {
-    state.site = state.site || currentSite();
-    state.settings = state.settings || loadSettings();
+  function initializePageContext() {
+    state.site ||= currentSite();
+    state.settings ||= loadSettings();
     installClipboardSanitizer();
+  }
+
+  function start() {
+    initializePageContext();
     document.addEventListener('click', onDocumentClick, true);
     startHandoffWatch();
     if (!state.handoff) {
@@ -3864,6 +3869,7 @@
 
   state.site = currentSite();
   state.settings = loadSettings();
+  // tests/run-fixtures.py splices from this call through the IIFE close. Keep it literal.
   installClipboardSanitizer();
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
   else start();
