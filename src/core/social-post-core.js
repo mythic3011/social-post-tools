@@ -164,11 +164,15 @@
       || /^127(?:\.\d{1,3}){3}$/.test(host);
   }
 
+  function insecureHttpEnabled(setting) {
+    return setting === true;
+  }
+
   function customUrlAllowed(url, allowInsecureHttp = false) {
     if (!url || hasUrlCredentials(url)) return false;
     if (url.protocol === 'https:') return true;
     if (url.protocol !== 'http:') return false;
-    return isLoopbackHost(url.hostname) || Boolean(allowInsecureHttp);
+    return isLoopbackHost(url.hostname) || insecureHttpEnabled(allowInsecureHttp);
   }
 
   function templateProbeUrl(template) {
@@ -617,7 +621,7 @@
     const links = settings.links && typeof settings.links === 'object' ? settings.links : {};
     const rawCustom = Array.isArray(settings.builders?.custom) ? settings.builders.custom : [];
     const security = settings.security && typeof settings.security === 'object' ? settings.security : {};
-    const allowInsecureCustomUrls = Boolean(security.allowInsecureCustomUrls);
+    const allowInsecureCustomUrls = insecureHttpEnabled(security.allowInsecureCustomUrls);
     const registry = builderRegistry(rawCustom, { allowInsecureHttp: allowInsecureCustomUrls });
     const custom = registry.filter((builder) => !builder.builtin);
     const options = { allowInsecureHttp: allowInsecureCustomUrls };
@@ -634,19 +638,7 @@
 
   function sanitizePortableLinkSettings(raw) {
     if (!raw || raw.schema !== 'social-post-tools-links/v1') return null;
-    const allowInsecureCustomUrls = Boolean(raw.security?.allowInsecureCustomUrls);
-    const registry = builderRegistry(raw.builders?.custom || [], { allowInsecureHttp: allowInsecureCustomUrls });
-    const custom = registry.filter((builder) => !builder.builtin);
-    const options = { allowInsecureHttp: allowInsecureCustomUrls };
-    return {
-      schema: 'social-post-tools-links/v1',
-      links: {
-        x: { builderId: normalizeBuilderId('x', raw.links?.x?.builderId, custom, options) },
-        threads: { builderId: normalizeBuilderId('threads', raw.links?.threads?.builderId, custom, options) },
-      },
-      builders: { custom },
-      security: { allowInsecureCustomUrls },
-    };
+    return makePortableLinkSettings(raw);
   }
 
   const ACTIVE_BUILTIN_BUILDERS = Object.freeze(BUILTIN_BUILDERS.filter((builder) => !builder.retired));
@@ -671,6 +663,7 @@
     hasUrlCredentials,
     isLoopbackHost,
     customUrlAllowed,
+    insecureHttpEnabled,
     normalizeCustomBuilder,
     builderRegistry,
     compatibleBuilders,

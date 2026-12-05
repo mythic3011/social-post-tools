@@ -146,6 +146,12 @@ async function main() {
   assert.equal(filteredExport.links.x.builderId, 'self');
 
   const defaults = Core.makePortableLinkSettings({});
+  for (const setting of [true, false, 'false', 'true', 1, {}, null]) {
+    const input = { ...defaults, security: { allowInsecureCustomUrls: setting } };
+    assert.strictEqual(Core.customUrlAllowed(new URL('http://example.org'), setting), setting === true);
+    assert.strictEqual(Core.makePortableLinkSettings(input).security.allowInsecureCustomUrls, setting === true);
+    assert.deepStrictEqual(Core.sanitizePortableLinkSettings(input), Core.makePortableLinkSettings(input));
+  }
   assert.equal(defaults.links.x.builderId, 'fixupx');
   // Threads has no active builder — the portable settings record that with null.
   assert.equal(defaults.links.threads.builderId, null);

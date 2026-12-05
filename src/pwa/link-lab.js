@@ -14,7 +14,7 @@
       return {
         links: raw.links && typeof raw.links === 'object' ? raw.links : {},
         custom: Array.isArray(raw.builders?.custom) ? raw.builders.custom : [],
-        allowInsecureHttp: Boolean(raw.security?.allowInsecureCustomUrls),
+        allowInsecureHttp: Core.insecureHttpEnabled(raw.security?.allowInsecureCustomUrls),
       };
     } catch {
       return { links: {}, custom: [], allowInsecureHttp: false };

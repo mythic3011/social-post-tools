@@ -44,7 +44,8 @@
 
   function sanitizeSettings(raw) {
     const settings = merge(DEFAULTS, raw || {});
-    const allow = Boolean(settings.security?.allowInsecureCustomUrls);
+    const allow = Core.insecureHttpEnabled(settings.security.allowInsecureCustomUrls);
+    settings.security.allowInsecureCustomUrls = allow;
     const registry = Core.builderRegistry(settings.builders?.custom || [], { allowInsecureHttp: allow });
     settings.builders.custom = registry.filter((builder) => !builder.builtin);
     for (const platform of ['x', 'threads']) {

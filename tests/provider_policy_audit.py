@@ -17,7 +17,7 @@ checks = {
     'provider-core-normalizer-exported': 'function normalizeBuilderId' in core and 'normalizeBuilderId,' in core,
     'provider-portable-export-normalized': "x: { builderId: normalizeBuilderId('x'" in core and "threads: { builderId: normalizeBuilderId('threads'" in core,
     'provider-portable-export-filters-custom': 'const registry = builderRegistry(rawCustom' in core and 'const custom = registry.filter((builder) => !builder.builtin)' in core,
-    'provider-portable-import-shares-normalizer': 'function sanitizePortableLinkSettings' in core and core.count("normalizeBuilderId('x'") >= 2 and core.count("normalizeBuilderId('threads'") >= 2,
+    'provider-portable-import-shares-normalizer': 'return makePortableLinkSettings(raw);' in core,
     'provider-policy-uses-portable-core-contract': 'Core.makePortableLinkSettings(settings || {})' in policy and 'applyPortableSettings' in policy,
     'provider-policy-normalizes-both-platforms': "for (const platform of ['x', 'threads'])" in policy,
     'provider-policy-preserves-settings-shape': 'target.links[platform] = {' in policy and '...(target.builders || {})' in policy and '...(target.security || {})' in policy,

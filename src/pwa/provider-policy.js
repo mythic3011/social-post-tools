@@ -70,7 +70,7 @@
         threads: String(parsed.links?.threads?.builderId || ''),
       },
       builders: Array.isArray(parsed.builders?.custom) ? parsed.builders.custom : [],
-      allowInsecureCustomUrls: Boolean(parsed.security?.allowInsecureCustomUrls),
+      allowInsecureCustomUrls: parsed.security?.allowInsecureCustomUrls,
     };
     const portable = portableSnapshot(parsed);
     const next = applyPortableSettings(parsed, portable);
