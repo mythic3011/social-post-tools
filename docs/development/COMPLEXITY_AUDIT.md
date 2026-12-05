@@ -74,3 +74,18 @@ The only cost that tracks page size is DOM capture (`querySelectorAll` per selec
 - Settings init is six stages plus a short `sanitizeSettings`.
 - `start()` reuses `initializePageContext()`. The fixture splice tail does not.
 - Telegram keeps its own text rules. An earlier edit had sent it through `configuredShareText`; that dropped empty-token trimming and treated only strict `false` as “off”. That edit is reverted.
+- `src/pwa/sw.js` serves share-target and capture-handoff navigations through one `cachedShell`. The query string is still not forwarded.
+- `scripts/configure-github-repo.sh` passes each comma-separated topic as its own `--add-topic`. One joined string was a single topic.
+
+## Coverage
+
+Every tracked program file was read or, for the userscript and core, covered by the AST inventory plus a read of each high-`M` function and the init path. HTML, CSS, the manifest, fixtures, and generated provider data were checked only for how they call the programs above.
+
+| Unit | Result |
+|---|---|
+| `src/core/social-post-core.js`, `providers.json` | Bounded URL and builder work. No superlinear path. |
+| `src/userscript/userscript.template.js` | Init split. DOM capture is linear in matched nodes. |
+| `src/pwa/*.js`, `src/pwa/js/*.js` | UI branch knots. Service-worker shell lookup is now one function. |
+| `edge/threads-resolver/worker.mjs`, `wrangler.jsonc` | Redirect cap 5. Shared URL parser. |
+| `build.py`, `scripts/gen_providers.py`, `scripts/set-version.py`, `scripts/configure-github-repo.sh` | Fixed file sets. Topic flags split. |
+| `tests/*.py`, `tests/*.js`, `tests/*.mjs` | Harness and audits. No production algorithm. |
