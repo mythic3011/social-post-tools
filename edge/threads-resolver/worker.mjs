@@ -27,10 +27,17 @@ function corsHeaders(origin, allowedOrigin) {
   return headers;
 }
 
-function canonicalThreadsUrl(raw) {
+function parseThreadsUrl(raw, base) {
+  if (typeof raw !== 'string') return null;
   let url;
-  try { url = new URL(raw); } catch { return null; }
-  if (url.protocol !== 'https:' || !THREADS_HOSTS.has(url.hostname.toLowerCase())) return null;
+  try { url = new URL(raw, base); } catch { return null; }
+  const allowed = url.protocol === 'https:' && THREADS_HOSTS.has(url.hostname);
+  return allowed ? url : null;
+}
+
+function canonicalThreadsUrl(raw) {
+  const url = parseThreadsUrl(raw);
+  if (!url) return null;
   let match = /^\/@([^/]+)\/post\/([^/?#]+)\/?$/i.exec(url.pathname);
   if (match) return `https://www.threads.com/@${match[1]}/post/${match[2]}`;
   match = /^\/t\/([^/?#]+)\/?$/i.exec(url.pathname);
@@ -39,9 +46,8 @@ function canonicalThreadsUrl(raw) {
 }
 
 function validShareAlias(raw) {
-  let url;
-  try { url = new URL(raw); } catch { return null; }
-  if (url.protocol !== 'https:' || !THREADS_HOSTS.has(url.hostname.toLowerCase())) return null;
+  const url = parseThreadsUrl(raw);
+  if (!url) return null;
   const match = SHARE_PATH.exec(url.pathname);
   if (!match) return null;
   return `https://www.threads.com/share/${match[1]}`;
@@ -75,8 +81,8 @@ function metadataCanonical(html) {
   return null;
 }
 
-async function readPrefix(response, limit = MAX_HEAD_BYTES) {
-  if (!response.body) return '';
+async function readPrefixBytes(response, limit) {
+  if (!response.body) return new Uint8Array();
   const reader = response.body.getReader();
   const chunks = [];
   let total = 0;
@@ -96,7 +102,7 @@ async function readPrefix(response, limit = MAX_HEAD_BYTES) {
   const merged = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
-  return new TextDecoder().decode(merged);
+  return merged;
 }
 
 function timeoutError() {
@@ -140,18 +146,11 @@ async function resolveThreadsAlias(raw, options = {}) {
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : DEFAULT_UPSTREAM_TIMEOUT_MS;
   const maxRedirects = Number.isInteger(options.maxRedirects) ? options.maxRedirects : MAX_REDIRECTS;
-  let current = validShareAlias(raw);
-  if (!current) return { ok: false, error: 'invalid_threads_share_alias' };
+  const alias = validShareAlias(raw);
+  if (!alias) return { ok: false, error: 'invalid_threads_share_alias' };
+  let current = alias;
 
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
-    const direct = canonicalThreadsUrl(current);
-    if (direct) return { ok: true, canonicalUrl: direct, resolution: 'redirect' };
-
-    const currentUrl = new URL(current);
-    if (currentUrl.protocol !== 'https:' || !THREADS_HOSTS.has(currentUrl.hostname.toLowerCase())) {
-      return { ok: false, error: 'redirect_left_threads' };
-    }
-
     let opened;
     try {
       opened = await fetchWithDeadline(fetchImpl, current, {
@@ -173,8 +172,8 @@ async function resolveThreadsAlias(raw, options = {}) {
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get('location');
         if (!location) return { ok: false, error: 'redirect_without_location' };
-        const next = new URL(location, current);
-        if (next.protocol !== 'https:' || !THREADS_HOSTS.has(next.hostname.toLowerCase())) {
+        const next = parseThreadsUrl(location, current);
+        if (!next) {
           return { ok: false, error: 'redirect_left_threads' };
         }
         const canonical = canonicalThreadsUrl(next.href);
@@ -185,9 +184,7 @@ async function resolveThreadsAlias(raw, options = {}) {
 
       if (!response.ok) return { ok: false, error: 'threads_upstream_failed', upstreamStatus: response.status };
       if (!upstreamIsHtml(response)) return { ok: false, error: 'upstream_not_html' };
-      const canonicalFromUrl = canonicalThreadsUrl(current);
-      if (canonicalFromUrl) return { ok: true, canonicalUrl: canonicalFromUrl, resolution: 'redirect' };
-      const prefix = await readPrefix(response);
+      const prefix = new TextDecoder().decode(await readPrefixBytes(response, MAX_HEAD_BYTES));
       if (didTimeout()) return { ok: false, error: 'upstream_timeout' };
       const canonicalFromMeta = metadataCanonical(prefix);
       if (canonicalFromMeta) return { ok: true, canonicalUrl: canonicalFromMeta, resolution: 'metadata' };
@@ -221,16 +218,16 @@ function statusForResolverResult(result) {
 }
 
 async function readJsonBody(request, limit = MAX_REQUEST_BYTES) {
-  const type = String(request.headers.get('content-type') || '').toLowerCase();
-  if (!type.startsWith('application/json')) return { ok: false, status: 415, error: 'content_type_must_be_json' };
+  const type = (request.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
+  if (type !== 'application/json') return { ok: false, status: 415, error: 'content_type_must_be_json' };
   const declared = Number(request.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > limit) return { ok: false, status: 413, error: 'request_too_large' };
 
-  let text;
-  try { text = await request.text(); }
+  let bytes;
+  try { bytes = await readPrefixBytes(request, limit + 1); }
   catch { return { ok: false, status: 400, error: 'invalid_body' }; }
-  if (new TextEncoder().encode(text).byteLength > limit) return { ok: false, status: 413, error: 'request_too_large' };
-  try { return { ok: true, value: JSON.parse(text) }; }
+  if (bytes.length > limit) return { ok: false, status: 413, error: 'request_too_large' };
+  try { return { ok: true, value: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }; }
   catch { return { ok: false, status: 400, error: 'invalid_json' }; }
 }
 

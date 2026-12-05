@@ -15,6 +15,7 @@ const ALLOWED_ORIGIN = 'https://share-tools.mythic3011.com';
 const ALIAS = 'https://www.threads.com/share/_l6aKbV0p';
 
 assert.equal(validShareAlias(`${ALIAS}/?xmt=abc`), ALIAS);
+assert.equal(validShareAlias([ALIAS]), null);
 assert.equal(validShareAlias('https://evil.example/share/_l6aKbV0p/'), null);
 assert.equal(canonicalThreadsUrl('https://threads.com/@alice/post/AbCd123?xmt=tracking#x'), 'https://www.threads.com/@alice/post/AbCd123');
 assert.equal(canonicalThreadsUrl('https://www.threads.com/share/AbCd123'), null);
@@ -100,6 +101,14 @@ assert.equal(metadataCanonical('<meta property="og:url" content="https://www.thr
     body: '{}',
   }));
   assert.deepEqual(oversized, { ok: false, status: 413, error: 'request_too_large' });
+  for (const [type, body, status] of [
+    ['application/json-extra', '{}', 415],
+    ['application/json', ' '.repeat(MAX_REQUEST_BYTES) + '0', 413],
+    ['application/json', Uint8Array.of(34, 255, 34), 400],
+  ]) {
+    const request = new Request(ALIAS, { method: 'POST', headers: { 'content-type': type }, body });
+    assert.equal((await readJsonBody(request)).status, status);
+  }
 }
 
 {
