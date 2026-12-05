@@ -79,13 +79,23 @@ The only cost that tracks page size is DOM capture (`querySelectorAll` per selec
 
 ## Coverage
 
-Every tracked program file was read or, for the userscript and core, covered by the AST inventory plus a read of each high-`M` function and the init path. HTML, CSS, the manifest, fixtures, and generated provider data were checked only for how they call the programs above.
+Read in full, not only by call sites:
 
 | Unit | Result |
 |---|---|
-| `src/core/social-post-core.js`, `providers.json` | Bounded URL and builder work. No superlinear path. |
-| `src/userscript/userscript.template.js` | Init split. DOM capture is linear in matched nodes. |
-| `src/pwa/*.js`, `src/pwa/js/*.js` | UI branch knots. Service-worker shell lookup is now one function. |
+| `src/core/social-post-core.js` | AST inventory of every function, plus a read of canonicalize, builders, share pipeline, and portable settings. Bounded. |
+| `src/core/providers.json`, `providers.data.js` | Six built-in builders. Generated data matches the JSON. No runtime loop. |
+| `src/userscript/userscript.template.js` | AST inventory of 215 functions. High-`M` functions and the settings init path were read. DOM capture is linear in matched nodes. |
+| `src/pwa/*.js`, `src/pwa/js/*.js` | Read, including `sw.js`, `components.js`, `install-manager.js`, `link-lab.js`, and the page renderers. |
+| `src/pwa/*.html`, `link-lab.html` | Read. Utility pages are `noindex`. Share and handoff set `no-referrer`. Privacy page sets `script-src 'none'`. |
+| `src/pwa/styles/input.css` | Read. Scoped to `.spt-app`. No algorithmic cost. |
+| `src/pwa/manifest.webmanifest` | GET share target for `title`, `text`, and `url` only. |
 | `edge/threads-resolver/worker.mjs`, `wrangler.jsonc` | Redirect cap 5. Shared URL parser. |
-| `build.py`, `scripts/gen_providers.py`, `scripts/set-version.py`, `scripts/configure-github-repo.sh` | Fixed file sets. Topic flags split. |
-| `tests/*.py`, `tests/*.js`, `tests/*.mjs` | Harness and audits. No production algorithm. |
+| `build.py`, `scripts/*.py`, `scripts/configure-github-repo.sh` | Fixed file sets. Topic flags are split. |
+| `tests/pages_audit.py` | Read. Predicate table over workflows and the built site. |
+| `tests/run-fixtures.py` | Read. Splices the userscript at the literal startup tail and drives four DOM fixtures. |
+| `tests/ui_browser_smoke.py`, `tests/link_lab_browser.py`, `tests/seo_audit.py` | Read. Layout, Link Lab, and SEO checks. No production algorithm. |
+| `tests/fixtures/*.html` | Read. Static X and Threads cards, including one real Threads DOM sample. |
+| Remaining `tests/*.py`, `tests/*.js`, `tests/*.mjs` | Read during the earlier pass (`core`, resolver, PWA, provider, version, static, and browser harness). |
+
+No further superlinear path showed up in those files. HTML, CSS, the manifest, fixtures, and generated provider data do not allocate or loop over growing input.
